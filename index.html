@@ -117,3 +117,176 @@ footer{margin-top:32px;text-align:center;color:#9b8978;font-size:11px}
     <div class="field"><label for="title">Book title *</label><input id="title" required maxlength="180" placeholder="e.g. Pride and Prejudice"></div>
     <div class="field"><label for="author">Author *</label><input id="author" required maxlength="120" placeholder="e.g. Jane Austen"></div>
     <div class="field full"><label>Cover edition</label>
+     <div class="cover-picker"><div class="preview" id="coverPreview"></div><div>
+      <div class="cover-status" id="coverStatus">Enter a title and author to find original covers.</div>
+      <div class="picker-controls"><button type="button" class="btn btn-light btn-small" id="prevCover">← Previous Cover</button><button type="button" class="btn btn-light btn-small" id="nextCover">Next Cover →</button></div>
+      <div class="cover-inputs"><input id="coverUrl" type="url" placeholder="Paste image URL"><input id="coverUpload" type="file" accept="image/*"></div>
+      <small>Search Open Library automatically, or use your own image.</small>
+     </div></div>
+    </div>
+    <div class="field"><label for="status">Reading status</label><select id="status"><option>Want to Read</option><option>Currently Reading</option><option>Read</option></select></div>
+    <div class="field"><label for="genre">Genre / tags</label><input id="genre" placeholder="Classic, Fiction, Mystery"></div>
+    <div class="field"><label for="started">Date started</label><input id="started" type="date"></div>
+    <div class="field"><label for="finished">Date finished</label><input id="finished" type="date"></div>
+    <div class="field"><label for="duration">Time taken to read</label><input id="duration" placeholder="Auto-calculated, or enter e.g. 5 days"><small id="durationHint">Calculated when both dates are set. You can edit this field.</small></div>
+    <div class="field"><label>Star rating</label><div class="stars-input" id="starInput"></div></div>
+    <div class="field full"><label for="notes">Personal notes / favorite quote</label><textarea id="notes" placeholder="A passage to remember, a thought, or what this book meant to you…"></textarea></div>
+   </div>
+   <div class="modal-actions"><button type="button" class="btn btn-light" data-close="bookOverlay">Cancel</button><button type="submit" class="btn btn-primary">Save Book</button></div>
+  </form>
+ </div>
+</div></div>
+
+<div class="overlay" id="detailOverlay"><div class="modal">
+ <div class="modal-head"><h2>Book card</h2><button class="close" data-close="detailOverlay" aria-label="Close">×</button></div>
+ <div class="modal-body" id="detailContent"></div>
+</div></div>
+<script>
+(() => {
+ const KEY='readingRoom.library.v1';
+ const $=id=>document.getElementById(id);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const todayYear=new Date().getFullYear();
+ const palette=[['#765b43','#342b27'],['#52665b','#263b36'],['#8a4f43','#432c2b'],['#6a6380','#302d4b'],['#9a7745','#4b3524'],['#536d83','#293d4b']];
+ const samples=[
+  {id:'sample-pride',title:'Pride and Prejudice',author:'Jane Austen',status:'Read',genre:'Classic, Romance',started:'2026-01-08',finished:'2026-01-15',duration:'7 days',rating:5,notes:'“There is no charm equal to tenderness of heart.”',cover:'https://covers.openlibrary.org/b/id/8231856-L.jpg',sample:true},
+  {id:'sample-gatsby',title:'The Great Gatsby',author:'F. Scott Fitzgerald',status:'Read',genre:'Classic, Fiction',started:'2026-02-02',finished:'2026-02-06',duration:'4 days',rating:4.5,notes:'A beautifully written portrait of longing and illusion.',cover:'https://covers.openlibrary.org/b/id/7222246-L.jpg',sample:true},
+  {id:'sample-mockingbird',title:'To Kill a Mockingbird',author:'Harper Lee',status:'Want to Read',genre:'Classic, Fiction',started:'',finished:'',duration:'',rating:0,notes:'',cover:'https://covers.openlibrary.org/b/id/8228691-L.jpg',sample:true}
+ ];
+ let books=loadBooks(),activeFilter='All',rating=0,coverResults=[],coverIndex=0,coverMode='auto',searchTimer=null,manualDuration=false;
+ function loadBooks(){try{const x=JSON.parse(localStorage.getItem(KEY));return Array.isArray(x)?x:samples.map(b=>({...b}));}catch{return samples.map(b=>({...b}));}}
+ function save(){localStorage.setItem(KEY,JSON.stringify(books));}
+ function procedural(title,author){const idx=Math.abs([...String(title)].reduce((a,c)=>a+c.charCodeAt(0),0))%palette.length;const [a,b]=palette[idx];return `<div class="cover-placeholder" style="--c1:${a};--c2:${b}"><span class="ornament">✦　❦　✦</span><strong>${esc(title||'Your next read')}</strong><small>${esc(author||'AUTHOR')}</small><span class="ornament">❧</span></div>`;}
+ function coverMarkup(book,cls=''){return book.cover?`<img class="${cls}" src="${esc(book.cover)}" alt="Cover of ${esc(book.title)}" onerror="this.outerHTML=window.makeFallback('${encodeURIComponent(book.title||'')}','${encodeURIComponent(book.author||'')}')">`:procedural(book.title,book.author);}
+ window.makeFallback=(t,a)=>{const el=document.createElement('div');el.innerHTML=procedural(decodeURIComponent(t),decodeURIComponent(a));return el.firstElementChild.outerHTML;};
+ function stars(n){if(!n)return '<span class="stars">Not rated</span>';let s='';for(let i=1;i<=5;i++)s+=n>=i?'★':n>=i-.5?'⯪':'☆';return `<span class="stars">${s}</span>`;}
+ function parseDays(s){const m=String(s||'').match(/([\d.]+)/);return m?Number(m[1]):null;}
+ function renderStats(){const read=books.filter(b=>b.status==='Read'),year=read.filter(b=>b.finished&&new Date(b.finished+'T00:00:00').getFullYear()===todayYear),rated=read.filter(b=>Number(b.rating)>0),times=read.map(b=>parseDays(b.duration)).filter(n=>n!==null&&Number.isFinite(n));$('statRead').textContent=read.length;$('statYear').textContent=year.length;$('yearNote').textContent=`Finished in ${todayYear}`;$('statRating').textContent=rated.length?(rated.reduce((a,b)=>a+Number(b.rating),0)/rated.length).toFixed(1)+' / 5':'—';$('statTime').textContent=times.length?(times.reduce((a,b)=>a+b,0)/times.length).toFixed(1)+' days':'—';}
+ function render(){renderStats();const q=$('search').value.toLowerCase().trim(),sort=$('sort').value;let list=books.filter(b=>(activeFilter==='All'||b.status===activeFilter)&&(!q||[b.title,b.author,b.notes,b.genre].join(' ').toLowerCase().includes(q)));list.sort((a,b)=>{if(sort==='rating')return (b.rating||0)-(a.rating||0);if(sort==='title')return a.title.localeCompare(b.title);if(sort==='fast')return (parseDays(a.duration)??Infinity)-(parseDays(b.duration)??Infinity);return (b.finished||'').localeCompare(a.finished||'');});
+ const groups=activeFilter==='All'?['Currently Reading','Want to Read','Read']: [activeFilter];let html='';groups.forEach(g=>{const arr=list.filter(b=>b.status===g);if(!arr.length&&activeFilter!=='All')return;if(!arr.length)return;html+=`<section class="shelf-section"><div class="shelf-heading"><h3>${esc(g)}</h3><span class="count">${arr.length} ${arr.length===1?'book':'books'}</span></div><div class="bookshelf">${arr.map(b=>`<article class="book" data-id="${esc(b.id)}" tabindex="0" role="button" aria-label="Open ${esc(b.title)}"><div class="cover-wrap">${coverMarkup(b)}</div><div class="book-meta"><div class="book-title" title="${esc(b.title)}">${esc(b.title)}</div><div class="book-author">${esc(b.author)}</div><div class="book-badges">${b.rating?`<span class="pill">${stars(b.rating)}</span>`:''}${b.duration?`<span class="pill">◷ ${esc(b.duration)}</span>`:''}</div></div></article>`).join('')}</div></section>`;});
+ if(!html)html='<div class="empty"><strong>Your shelves are waiting.</strong>No books match this view yet. Add a book to start building your collection.</div>';$('library').innerHTML=html;
+ }
+ function openForm(book=null){$('bookForm').reset();$('bookId').value=book?.id||'';$('formHeading').textContent=book?'Edit book':'Add a book';$('title').value=book?.title||'';$('author').value=book?.author||'';$('status').value=book?.status||'Want to Read';$('genre').value=book?.genre||'';$('started').value=book?.started||'';$('finished').value=book?.finished||'';$('duration').value=book?.duration||'';$('notes').value=book?.notes||'';rating=Number(book?.rating)||0;renderStarInput();coverResults=[];coverIndex=0;coverMode=book?.cover?'manual':'auto';$('coverUrl').value=book?.cover||'';$('coverUpload').value='';$('coverStatus').textContent=book?.cover?'Using saved cover. You can search for another edition or replace it.':'Enter a title and author to find original covers.';showPreview(book?.cover||'');manualDuration=!!book?.duration; if(!book?.cover)searchCovers();$('bookOverlay').classList.add('open');}
+ function showPreview(url){$('coverPreview').innerHTML=url?`<img src="${esc(url)}" alt="Cover preview" onerror="this.parentElement.innerHTML=window.makeFallback('${encodeURIComponent($('title').value)}','${encodeURIComponent($('author').value)}')">`:procedural($('title').value,$('author').value);}
+ function renderStarInput(){let html='';for(let i=1;i<=5;i++){html+=`<button type="button" class="star-btn ${rating>=i?'active':''}" data-rating="${i}" aria-label="${i} stars">★</button>`;if(rating===i-.5){} }html+=`<span class="rating-value">${rating?rating+'/5':'Not rated'}</span>`;$('starInput').innerHTML=html;}
+ async function searchCovers(){const title=$('title').value.trim(),author=$('author').value.trim();if(!title||!author||coverMode==='manual')return;clearTimeout(searchTimer);searchTimer=setTimeout(async()=>{ $('coverStatus').textContent='Searching Open Library…';try{const url='https://openlibrary.org/search.json?'+new URLSearchParams({title,author,fields:'title,author_name,cover_i,edition_key',limit:'20'});const r=await fetch(url);if(!r.ok)throw Error('Search unavailable');const data=await r.json();const docs=(data.docs||[]).filter(d=>d.cover_i).slice(0,15);coverResults=docs;coverIndex=0;if(docs.length){coverMode='auto';applyCoverResult();$('coverStatus').textContent=`${docs.length} cover edition${docs.length===1?'':'s'} found. Use the arrows to browse.`;}else{$('coverStatus').textContent='No cover photo found. A classic generated cover will be used, or add your own.';showPreview('');}}catch(e){$('coverStatus').textContent='Could not reach Open Library. You can paste a URL or upload a cover.';showPreview('');}},550);}
+ function applyCoverResult(){const d=coverResults[coverIndex];if(!d)return;const url=`https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg`;coverMode='auto';$('coverUrl').value='';showPreview(url);$('coverStatus').textContent=`Edition ${coverIndex+1} of ${coverResults.length}${d.title?' · '+d.title:''}`;}
+ function currentCover(){if(coverMode==='manual')return $('coverUrl').value.trim()||$('coverPreview').querySelector('img')?.src||'';const d=coverResults[coverIndex];return d?`https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg`:'';}
+ function updateDuration(){if(manualDuration)return;const a=$('started').value,b=$('finished').value;if(a&&b){const days=Math.max(1,Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/86400000)+1);$('duration').value=days+' '+(days===1?'day':'days');$('durationHint').textContent='Auto-calculated inclusive calendar days. Type to override.';}else{$('duration').value='';$('durationHint').textContent='Calculated when both dates are set. You can edit this field.';}}     <div class="cover-picker"><div class="preview" id="coverPreview"></div><div>
+      <div class="cover-status" id="coverStatus">Enter a title and author to find original covers.</div>
+      <div class="picker-controls"><button type="button" class="btn btn-light btn-small" id="prevCover">← Previous Cover</button><button type="button" class="btn btn-light btn-small" id="nextCover">Next Cover →</button></div>
+      <div class="cover-inputs"><input id="coverUrl" type="url" placeholder="Paste image URL"><input id="coverUpload" type="file" accept="image/*"></div>
+      <small>Search Open Library automatically, or use your own image.</small>
+     </div></div>
+    </div>
+    <div class="field"><label for="status">Reading status</label><select id="status"><option>Want to Read</option><option>Currently Reading</option><option>Read</option></select></div>
+    <div class="field"><label for="genre">Genre / tags</label><input id="genre" placeholder="Classic, Fiction, Mystery"></div>
+    <div class="field"><label for="started">Date started</label><input id="started" type="date"></div>
+    <div class="field"><label for="finished">Date finished</label><input id="finished" type="date"></div>
+    <div class="field"><label for="duration">Time taken to read</label><input id="duration" placeholder="Auto-calculated, or enter e.g. 5 days"><small id="durationHint">Calculated when both dates are set. You can edit this field.</small></div>
+    <div class="field"><label>Star rating</label><div class="stars-input" id="starInput"></div></div>
+    <div class="field full"><label for="notes">Personal notes / favorite quote</label><textarea id="notes" placeholder="A passage to remember, a thought, or what this book meant to you…"></textarea></div>
+   </div>
+   <div class="modal-actions"><button type="button" class="btn btn-light" data-close="bookOverlay">Cancel</button><button type="submit" class="btn btn-primary">Save Book</button></div>
+  </form>
+ </div>
+</div></div>
+
+<div class="overlay" id="detailOverlay"><div class="modal">
+ <div class="modal-head"><h2>Book card</h2><button class="close" data-close="detailOverlay" aria-label="Close">×</button></div>
+ <div class="modal-body" id="detailContent"></div>
+</div></div>
+<script>
+(() => {
+ const KEY='readingRoom.library.v1';
+ const $=id=>document.getElementById(id);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const todayYear=new Date().getFullYear();
+ const palette=[['#765b43','#342b27'],['#52665b','#263b36'],['#8a4f43','#432c2b'],['#6a6380','#302d4b'],['#9a7745','#4b3524'],['#536d83','#293d4b']];
+ const samples=[
+  {id:'sample-pride',title:'Pride and Prejudice',author:'Jane Austen',status:'Read',genre:'Classic, Romance',started:'2026-01-08',finished:'2026-01-15',duration:'7 days',rating:5,notes:'“There is no charm equal to tenderness of heart.”',cover:'https://covers.openlibrary.org/b/id/8231856-L.jpg',sample:true},
+  {id:'sample-gatsby',title:'The Great Gatsby',author:'F. Scott Fitzgerald',status:'Read',genre:'Classic, Fiction',started:'2026-02-02',finished:'2026-02-06',duration:'4 days',rating:4.5,notes:'A beautifully written portrait of longing and illusion.',cover:'https://covers.openlibrary.org/b/id/7222246-L.jpg',sample:true},
+  {id:'sample-mockingbird',title:'To Kill a Mockingbird',author:'Harper Lee',status:'Want to Read',genre:'Classic, Fiction',started:'',finished:'',duration:'',rating:0,notes:'',cover:'https://covers.openlibrary.org/b/id/8228691-L.jpg',sample:true}
+ ];
+ let books=loadBooks(),activeFilter='All',rating=0,coverResults=[],coverIndex=0,coverMode='auto',searchTimer=null,manualDuration=false;
+ function loadBooks(){try{const x=JSON.parse(localStorage.getItem(KEY));return Array.isArray(x)?x:samples.map(b=>({...b}));}catch{return samples.map(b=>({...b}));}}
+ function save(){localStorage.setItem(KEY,JSON.stringify(books));}
+ function procedural(title,author){const idx=Math.abs([...String(title)].reduce((a,c)=>a+c.charCodeAt(0),0))%palette.length;const [a,b]=palette[idx];return `<div class="cover-placeholder" style="--c1:${a};--c2:${b}"><span class="ornament">✦　❦　✦</span><strong>${esc(title||'Your next read')}</strong><small>${esc(author||'AUTHOR')}</small><span class="ornament">❧</span></div>`;}
+ function coverMarkup(book,cls=''){return book.cover?`<img class="${cls}" src="${esc(book.cover)}" alt="Cover of ${esc(book.title)}" onerror="this.outerHTML=window.makeFallback('${encodeURIComponent(book.title||'')}','${encodeURIComponent(book.author||'')}')">`:procedural(book.title,book.author);}
+ window.makeFallback=(t,a)=>{const el=document.createElement('div');el.innerHTML=procedural(decodeURIComponent(t),decodeURIComponent(a));return el.firstElementChild.outerHTML;};
+ function stars(n){if(!n)return '<span class="stars">Not rated</span>';let s='';for(let i=1;i<=5;i++)s+=n>=i?'★':n>=i-.5?'⯪':'☆';return `<span class="stars">${s}</span>`;}
+ function parseDays(s){const m=String(s||'').match(/([\d.]+)/);return m?Number(m[1]):null;}
+ function renderStats(){const read=books.filter(b=>b.status==='Read'),year=read.filter(b=>b.finished&&new Date(b.finished+'T00:00:00').getFullYear()===todayYear),rated=read.filter(b=>Number(b.rating)>0),times=read.map(b=>parseDays(b.duration)).filter(n=>n!==null&&Number.isFinite(n));$('statRead').textContent=read.length;$('statYear').textContent=year.length;$('yearNote').textContent=`Finished in ${todayYear}`;$('statRating').textContent=rated.length?(rated.reduce((a,b)=>a+Number(b.rating),0)/rated.length).toFixed(1)+' / 5':'—';$('statTime').textContent=times.length?(times.reduce((a,b)=>a+b,0)/times.length).toFixed(1)+' days':'—';}
+ function render(){renderStats();const q=$('search').value.toLowerCase().trim(),sort=$('sort').value;let list=books.filter(b=>(activeFilter==='All'||b.status===activeFilter)&&(!q||[b.title,b.author,b.notes,b.genre].join(' ').toLowerCase().includes(q)));list.sort((a,b)=>{if(sort==='rating')return (b.rating||0)-(a.rating||0);if(sort==='title')return a.title.localeCompare(b.title);if(sort==='fast')return (parseDays(a.duration)??Infinity)-(parseDays(b.duration)??Infinity);return (b.finished||'').localeCompare(a.finished||'');});
+ const groups=activeFilter==='All'?['Currently Reading','Want to Read','Read']: [activeFilter];let html='';groups.forEach(g=>{const arr=list.filter(b=>b.status===g);if(!arr.length&&activeFilter!=='All')return;if(!arr.length)return;html+=`<section class="shelf-section"><div class="shelf-heading"><h3>${esc(g)}</h3><span class="count">${arr.length} ${arr.length===1?'book':'books'}</span></div><div class="bookshelf">${arr.map(b=>`<article class="book" data-id="${esc(b.id)}" tabindex="0" role="button" aria-label="Open ${esc(b.title)}"><div class="cover-wrap">${coverMarkup(b)}</div><div class="book-meta"><div class="book-title" title="${esc(b.title)}">${esc(b.title)}</div><div class="book-author">${esc(b.author)}</div><div class="book-badges">${b.rating?`<span class="pill">${stars(b.rating)}</span>`:''}${b.duration?`<span class="pill">◷ ${esc(b.duration)}</span>`:''}</div></div></article>`).join('')}</div></section>`;});
+ if(!html)html='<div class="empty"><strong>Your shelves are waiting.</strong>No books match this view yet. Add a book to start building your collection.</div>';$('library').innerHTML=html;
+ }
+ function openForm(book=null){$('bookForm').reset();$('bookId').value=book?.id||'';$('formHeading').textContent=book?'Edit book':'Add a book';$('title').value=book?.title||'';$('author').value=book?.author||'';$('status').value=book?.status||'Want to Read';$('genre').value=book?.genre||'';$('started').value=book?.started||'';$('finished').value=book?.finished||'';$('duration').value=book?.duration||'';$('notes').value=book?.notes||'';rating=Number(book?.rating)||0;renderStarInput();coverResults=[];coverIndex=0;coverMode=book?.cover?'manual':'auto';$('coverUrl').value=book?.cover||'';$('coverUpload').value='';$('coverStatus').textContent=book?.cover?'Using saved cover. You can search for another edition or replace it.':'Enter a title and author to find original covers.';showPreview(book?.cover||'');manualDuration=!!book?.duration; if(!book?.cover)searchCovers();$('bookOverlay').classList.add('open');}
+ function showPreview(url){$('coverPreview').innerHTML=url?`<img src="${esc(url)}" alt="Cover preview" onerror="this.parentElement.innerHTML=window.makeFallback('${encodeURIComponent($('title').value)}','${encodeURIComponent($('author').value)}')">`:procedural($('title').value,$('author').value);}
+ function renderStarInput(){let html='';for(let i=1;i<=5;i++){html+=`<button type="button" class="star-btn ${rating>=i?'active':''}" data-rating="${i}" aria-label="${i} stars">★</button>`;if(rating===i-.5){} }html+=`<span class="rating-value">${rating?rating+'/5':'Not rated'}</span>`;$('starInput').innerHTML=html;}
+ async function searchCovers(){const title=$('title').value.trim(),author=$('author').value.trim();if(!title||!author||coverMode==='manual')return;clearTimeout(searchTimer);searchTimer=setTimeout(async()=>{ $('coverStatus').textContent='Searching Open Library…';try{const url='https://openlibrary.org/search.json?'+new URLSearchParams({title,author,fields:'title,author_name,cover_i,edition_key',limit:'20'});const r=await fetch(url);if(!r.ok)throw Error('Search unavailable');const data=await r.json();const docs=(data.docs||[]).filter(d=>d.cover_i).slice(0,15);coverResults=docs;coverIndex=0;if(docs.length){coverMode='auto';applyCoverResult();$('coverStatus').textContent=`${docs.length} cover edition${docs.length===1?'':'s'} found. Use the arrows to browse.`;}else{$('coverStatus').textContent='No cover photo found. A classic generated cover will be used, or add your own.';showPreview('');}}catch(e){$('coverStatus').textContent='Could not reach Open Library. You can paste a URL or upload a cover.';showPreview('');}},550);}
+ function applyCoverResult(){const d=coverResults[coverIndex];if(!d)return;const url=`https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg`;coverMode='auto';$('coverUrl').value='';showPreview(url);$('coverStatus').textContent=`Edition ${coverIndex+1} of ${coverResults.length}${d.title?' · '+d.title:''}`;}
+ function currentCover(){if(coverMode==='manual')return $('coverUrl').value.trim()||$('coverPreview').querySelector('img')?.src||'';const d=coverResults[coverIndex];return d?`https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg`:'';}
+ function updateDuration(){if(manualDuration)return;const a=$('started').value,b=$('finished').value;if(a&&b){const days=Math.max(1,Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/86400000)+1);$('duration').value=days+' '+(days===1?'day':'days');$('durationHint').textContent='Auto-calculated inclusive calendar days. Type to override.';}else{$('duration').value='';$('durationHint').textContent='Calculated when both dates are set. You can edit this field.';}} $('addBtn').onclick=()=>openForm();$('title').addEventListener('input',()=>{coverMode='auto';coverResults=[];showPreview('');searchCovers();});$('author').addEventListener('input',()=>{coverMode='auto';coverResults=[];showPreview('');searchCovers();});
+ $('prevCover').onclick=()=>{if(coverResults.length){coverIndex=(coverIndex-1+coverResults.length)%coverResults.length;applyCoverResult();}};
+ $('nextCover').onclick=()=>{if(coverResults.length){coverIndex=(coverIndex+1)%coverResults.length;applyCoverResult();}};
+ $('coverUrl').addEventListener('input',e=>{if(e.target.value.trim()){coverMode='manual';showPreview(e.target.value.trim());$('coverStatus').textContent='Using your custom image URL.';}else{coverMode='auto';showPreview('');searchCovers();}});
+ $('coverUpload').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const reader=new FileReader();reader.onload=()=>{coverMode='manual';$('coverUrl').value='';$('coverPreview').innerHTML=`<img src="${reader.result}" alt="Uploaded cover">`;$('coverStatus').textContent='Using uploaded cover image.';};reader.readAsDataURL(f);});
+ $('started').addEventListener('change',updateDuration);$('finished').addEventListener('change',updateDuration);$('duration').addEventListener('input',()=>{manualDuration=true;});$('started').addEventListener('input',()=>{manualDuration=false;});$('finished').addEventListener('input',()=>{manualDuration=false;});
+ $('starInput').addEventListener('click',e=>{const b=e.target.closest('[data-rating]');if(!b)return;const n=Number(b.dataset.rating);rating=rating===n?n-.5:n;renderStarInput();});
+ $('bookForm').addEventListener('submit',e=>{e.preventDefault();const title=$('title').value.trim(),author=$('author').value.trim();if(!title||!author)return;let cover=currentCover();if(!cover&&coverMode==='auto'&&coverResults[coverIndex])cover=`https://covers.openlibrary.org/b/id/${coverResults[coverIndex].cover_i}-L.jpg`;const id=$('bookId').value||('book-'+Date.now()+'-'+Math.random().toString(36).slice(2,7));const old=books.find(b=>b.id===id);const book={id,title,author,status:$('status').value,genre:$('genre').value.trim(),started:$('started').value,finished:$('finished').value,duration:$('duration').value.trim(),rating,notes:$('notes').value.trim(),cover:cover||'',sample:false,created:old?.created||Date.now()};if(old)books=books.map(b=>b.id===id?book:b);else books.push(book);save();$('bookOverlay').classList.remove('open');render();});
+ function showDetail(id){const b=books.find(x=>x.id===id);if(!b)return;$('detailContent').innerHTML=`<div class="detail-layout"><div class="detail-cover">${coverMarkup(b)}</div><div><h3 class="detail-title">${esc(b.title)}</h3><div class="detail-author">by ${esc(b.author)}</div><span class="status">${esc(b.status)}</span><div style="margin-top:10px">${stars(b.rating)}</div><div class="detail-facts"><div class="fact"><small>Date started</small><strong>${esc(b.started||'—')}</strong></div><div class="fact"><small>Date finished</small><strong>${esc(b.finished||'—')}</strong></div><div class="fact"><small>Time taken</small><strong>${esc(b.duration||'—')}</strong></div><div class="fact"><small>Genre / tags</small><strong>${esc(b.genre||'—')}</strong></div></div>${b.notes?`<div class="detail-notes">${esc(b.notes)}</div>`:'<p style="color:var(--muted);font-size:13px">No notes added yet.</p>'}<div class="detail-actions"><button class="btn btn-primary" id="editDetail">Edit Book</button><button class="btn btn-danger" id="deleteDetail">Delete</button></div></div></div>`;$('detailOverlay').classList.add('open');$('editDetail').onclick=()=>{$('detailOverlay').classList.remove('open');openForm(b);};$('deleteDetail').onclick=()=>{if(confirm(`Delete “${b.title}” from your library?`)){books=books.filter(x=>x.id!==id);save();$('detailOverlay').classList.remove('open');render();}};}
+ $('library').addEventListener('click',e=>{const el=e.target.closest('.book');if(el)showDetail(el.dataset.id);});$('library').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.classList.contains('book')){e.preventDefault();showDetail(e.target.dataset.id);}});
+ document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).classList.remove('open'));document.querySelectorAll('.overlay').forEach(o=>o.addEventListener('click',e=>{if(e.target===o)o.classList.remove('open');}));document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.overlay.open').forEach(o=>o.classList.remove('open'));});
+ $('search').addEventListener('input',render);$('sort').addEventListener('change',render);$('tabs').addEventListener('click',e=>{const b=e.target.closest('[data-status]');if(!b)return;activeFilter=b.dataset.status;document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t===b));render();});
+ $('clearSamples').onclick=()=>{const n=books.filter(b=>b.sample).length;if(!n){alert('There are no sample books in your library.');return;}if(confirm('Remove the 3 sample books? Your own books will stay.')){books=books.filter(b=>!b.sample);save();render();}};
+ $('exportBtn').onclick=()=>{const blob=new Blob([JSON.stringify({app:'The Reading Room',version:2,exportedAt:new Date().toISOString(),books,articles},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='reading-room-library.json';a.click();URL.revokeObjectURL(url);};
+ $('importBtn').onclick=()=>$('importFile').click();$('importFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{const data=JSON.parse(await f.text()),incoming=Array.isArray(data)?data:data.books;if(!Array.isArray(incoming))throw Error('This file does not contain a books array.');if(!incoming.every(b=>b&&typeof b.title==='string'&&typeof b.author==='string'))throw Error('Some book entries are missing a title or author.');if(confirm(`Import ${incoming.length} books? Choose OK to replace your current library, or Cancel to keep it unchanged.`)){books=incoming.map((b,i)=>({...b,id:b.id||'import-'+Date.now()+'-'+i,sample:false}));if(!Array.isArray(data))articles=Array.isArray(data.articles)?data.articles:[];save();saveArticles();render();renderArticles();alert('Library imported successfully.');}}catch(err){alert('Could not import this file: '+err.message);}e.target.value='';});
+
+ // ARTICLES READ — independent persistent collection
+ const ARTICLE_KEY='readingRoom.articles.v1';
+ let articles=[];
+ try{const stored=JSON.parse(localStorage.getItem(ARTICLE_KEY)||'[]');articles=Array.isArray(stored)?stored:[];}catch{articles=[];}
+ function saveArticles(){localStorage.setItem(ARTICLE_KEY,JSON.stringify(articles));}
+ function renderArticles(){
+  const query=$('articleSearch').value.toLowerCase().trim(),sort=$('articleSort').value;
+  const filtered=articles.filter(a=>[a.title,a.author,a.publication,a.tags,a.notes].join(' ').toLowerCase().includes(query));
+  filtered.sort((a,b)=>{if(sort==='title')return(a.title||'').localeCompare(b.title||'');if(sort==='oldest')return(a.date||'').localeCompare(b.date||'');if(sort==='longest')return(Number(b.minutes)||0)-(Number(a.minutes)||0);return(b.date||'').localeCompare(a.date||'');});
+  const year=new Date().getFullYear();
+  $('articleCount').textContent=articles.length;
+  $('articleYear').textContent=articles.filter(a=>a.date&&new Date(a.date+'T00:00:00').getFullYear()===year).length;
+  $('articleMinutes').textContent=articles.reduce((s,a)=>s+(Number(a.minutes)||0),0);
+  $('publicationCount').textContent=new Set(articles.map(a=>(a.publication||'').trim().toLowerCase()).filter(Boolean)).size;
+  $('articleLibrary').innerHTML=filtered.length?`<div class="article-grid">${filtered.map(a=>`
+   <article class="article-card"><div class="article-publication">${esc(a.publication||'Independent reading')}</div>
+    <h3>${esc(a.title)}</h3><div class="article-author">${a.author?'By '+esc(a.author):'Author not specified'}</div>
+    ${a.notes?`<div class="article-notes">${esc(a.notes)}</div>`:''}
+    <div class="article-tags">${(a.tags||'').split(',').map(t=>t.trim()).filter(Boolean).map(t=>`<span>${esc(t)}</span>`).join('')}</div>
+    <div class="article-meta"><span>📅 ${esc(a.date||'No date')}</span><span>◷ ${Number(a.minutes)||0} min</span></div>
+    <div class="article-actions">${a.url?`<a class="btn btn-light btn-small" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Read Article ↗</a>`:''}
+     <button class="btn btn-light btn-small" data-edit-article="${esc(a.id)}">Edit</button><button class="btn btn-danger btn-small" data-delete-article="${esc(a.id)}">Delete</button></div>
+   </article>`).join('')}</div>`:`<div class="empty"><strong>${articles.length?'No matching articles.':'Your reading journal is waiting.'}</strong>${articles.length?'Try another search.':'Save an interesting article to start collecting ideas and insights.'}</div>`;
+ }
+ function openArticleForm(a=null){
+  $('articleForm').reset();$('articleId').value=a?.id||'';$('articleFormHeading').textContent=a?'Edit article':'Add an article';
+  $('articleTitle').value=a?.title||'';$('articleAuthor').value=a?.author||'';$('articlePublication').value=a?.publication||'';$('articleUrl').value=a?.url||'';
+  $('articleDate').value=a?.date||new Date().toISOString().slice(0,10);$('articleTime').value=a?.minutes??'';$('articleTags').value=a?.tags||'';$('articleNotes').value=a?.notes||'';$('articleOverlay').classList.add('open');
+ }
+ $('addArticleBtn').addEventListener('click',()=>openArticleForm());
+ $('articleForm').addEventListener('submit',e=>{e.preventDefault();const id=$('articleId').value||('article-'+Date.now()+'-'+Math.random().toString(36).slice(2,7)),old=articles.find(a=>a.id===id);
+  const a={id,title:$('articleTitle').value.trim(),author:$('articleAuthor').value.trim(),publication:$('articlePublication').value.trim(),url:$('articleUrl').value.trim(),date:$('articleDate').value,minutes:Math.max(0,Number($('articleTime').value)||0),tags:$('articleTags').value.trim(),notes:$('articleNotes').value.trim(),created:old?.created||Date.now()};
+  if(old)articles=articles.map(x=>x.id===id?a:x);else articles.unshift(a);saveArticles();$('articleOverlay').classList.remove('open');renderArticles();
+ });
+ $('articleLibrary').addEventListener('click',e=>{const edit=e.target.closest('[data-edit-article]'),del=e.target.closest('[data-delete-article]');
+  if(edit){const a=articles.find(x=>x.id===edit.dataset.editArticle);if(a)openArticleForm(a);}
+  if(del){const a=articles.find(x=>x.id===del.dataset.deleteArticle);if(a&&confirm(`Delete “${a.title}” from your article journal?`)){articles=articles.filter(x=>x.id!==a.id);saveArticles();renderArticles();}}
+ });
+ $('articleSearch').addEventListener('input',renderArticles);$('articleSort').addEventListener('change',renderArticles);
+ document.querySelectorAll('.nav-tab').forEach(tab=>tab.addEventListener('click',()=>{document.querySelectorAll('.nav-tab').forEach(t=>t.classList.toggle('active',t===tab));const showArticles=tab.dataset.page==='articles';$('booksPage').style.display=showArticles?'none':'block';$('articlesPage').style.display=showArticles?'block':'none';if(showArticles)renderArticles();}));
+
+ render();
+ renderArticles();
+})();
+</script>
+</body>
+</html>
